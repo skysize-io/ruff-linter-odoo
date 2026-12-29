@@ -151,7 +151,7 @@ upstream ids are only unique together with their letter prefix (`C8101` and `E81
 are different rules), so a plain numeric mapping would be ambiguous. If you are
 migrating from pylint-odoo, use the "pylint-odoo" column below to find the new code.
 
-Codes used the `OCA` prefix before 0.6.0; replace `OCA0` with `ODO0` in `# noqa`
+Codes used the `OCA` prefix before 0.7.0; replace `OCA0` with `ODO0` in `# noqa`
 comments and `enable`/`disable` lists. The OCA-only rules OCA004 (relative import),
 OCA013 (required author), OCA014 (`development_status`), OCA015 (deprecated
 `description`), OCA016 (`maintainers`) and OCA020 (missing README) were removed.
@@ -267,10 +267,9 @@ Add to your `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/skysize-io/ruff-linter-odoo
-    rev: v0.6.0
+    rev: v0.7.0
     hooks:
       - id: ruff-linter-odoo
-        args: [check, .]
 ```
 
 ## CI/CD Integration

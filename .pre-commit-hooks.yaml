@@ -1,0 +1,6 @@
+- id: ruff-linter-odoo
+  name: ruff-linter-odoo
+  description: Lint Odoo modules with ruff-linter-odoo
+  entry: ruff-linter-odoo check
+  language: python
+  types: [python]
