@@ -805,6 +805,9 @@ class ManifestChecker(BaseChecker):
         self._check_behind_migrations(manifest_dict, node)
         self._check_external_assets(manifest_dict, node)
         self._check_website(manifest_dict, node)
+        self._check_support_email(manifest_dict, node)
+        self._check_superfluous_keys()
+        self._check_category_and_files(manifest_dict, node)
 
         self.generic_visit(node)
 
@@ -1012,6 +1015,78 @@ class ManifestChecker(BaseChecker):
                 DiagnosticLevel.WARNING,
             )
 
+    def _check_support_email(self, manifest: dict[str, Any], node: ast.AST):
+        support = manifest.get("support")
+        if isinstance(support, str) and support and not EMAIL_RE.match(support):
+            self.add_diagnostic(
+                "ODO059",
+                f'Invalid email "{support}"',
+                self._key_node("support", node),
+                DiagnosticLevel.REFACTOR,
+            )
+
+    def _check_superfluous_keys(self):
+        """Keys set to their default value: falsy, or True for active/installable."""
+        for key, value_node in self._value_nodes.items():
+            try:
+                value = ast.literal_eval(value_node)
+            except ValueError:
+                continue
+            if bool(value) == (key in MANIFEST_KEYS_VALUES_TRUE):
+                self.add_diagnostic(
+                    "ODO061",
+                    f'Manifest superfluous key "{key}". It is the same as the default value: {value!r}. '
+                    "Better remove it",
+                    self._key_nodes[key],
+                    DiagnosticLevel.CONVENTION,
+                )
+
+    def _check_category_and_files(self, manifest: dict[str, Any], node: ast.AST):
+        """Category and required files; modules with a `price` are Odoo Apps store modules."""
+        module_dir = self._module_dir()
+        category = manifest.get("category")
+        is_app = "price" in manifest
+        if category and not is_app and self.config.category_allowed and category not in self.config.category_allowed:
+            self.add_diagnostic(
+                "ODO062",
+                f'Category "{category}" not allowed in manifest file.',
+                self._key_node("category", node),
+                DiagnosticLevel.CONVENTION,
+            )
+        for subpath in self.config.odoo_required_files:
+            if not (module_dir / subpath).is_file():
+                self.add_diagnostic(
+                    "ODO065",
+                    f"Missing {module_dir.name}/{subpath} file",
+                    node,
+                    DiagnosticLevel.CONVENTION,
+                )
+        if not is_app:
+            return
+        for key in MANIFEST_REQUIRED_KEYS_APP:
+            if key not in manifest and key not in self.config.manifest_required_keys:
+                self.add_diagnostic(
+                    "ODO064",
+                    f'Missing required key "{key}" in manifest file for modules with price.',
+                    node,
+                    DiagnosticLevel.CONVENTION,
+                )
+        for subpath in ODOO_REQUIRED_FILES_APP:
+            if not (module_dir / subpath).is_file():
+                self.add_diagnostic(
+                    "ODO066",
+                    f"Missing {module_dir.name}/{subpath} file for modules with price",
+                    node,
+                    DiagnosticLevel.CONVENTION,
+                )
+        if category and category not in CATEGORY_ALLOWED_APP:
+            self.add_diagnostic(
+                "ODO063",
+                f'Category "{category}" not allowed in manifest file for modules with price.',
+                self._key_node("category", node),
+                DiagnosticLevel.CONVENTION,
+            )
+
 
 class ModuleLevelTranslationChecker(BaseChecker):
     """Check _() is not called at module or class level (runs at import time)."""
@@ -1129,3 +1204,583 @@ class PunctuationChecker(BaseChecker):
             location,
             DiagnosticLevel.CONVENTION,
         )
+
+
+#: Methods where a super() call without `return` is fine (missing-return).
+NO_MISSING_RETURN = ("__init__", "_register_hook", "setUp", "setUpClass", "tearDown", "tearDownClass")
+
+#: Index of the positional `string` argument per field type (default 0).
+FIELDS_STRING_INDEX = {"Many2many": 4, "One2many": 2, "Many2one": 1, "Reference": 1, "Selection": 1}
+
+#: Renamed field parameters: old -> new (odoo/fields.py since 10.0).
+DEPRECATED_FIELD_PARAMETERS = {"digits_compute": "digits", "select": "index"}
+
+#: Model class attributes from the old API.
+ATTRIBUTE_DEPRECATED = ("_columns", "_defaults", "length")
+
+#: Model methods deprecated since the given Odoo version.
+DEPRECATED_ODOO_MODEL_METHODS = {"16.0": {"fields_view_get"}}
+
+#: Calls that block forever without a `timeout` (resolved through imports).
+EXTERNAL_REQUEST_TIMEOUT_METHODS = (
+    "ftplib.FTP",
+    "http.client.HTTPConnection",
+    "http.client.HTTPSConnection",
+    "odoo.addons.iap.models.iap.jsonrpc",
+    "requests.delete",
+    "requests.get",
+    "requests.head",
+    "requests.options",
+    "requests.patch",
+    "requests.post",
+    "requests.put",
+    "requests.request",
+    "serial.Serial",
+    "smtplib.SMTP",
+    "suds.client.Client",
+    "urllib.request.urlopen",
+)
+
+#: Receivers whose write() inside a compute method writes the computed records.
+BROWSE_RECORD_ROOTS = (
+    "self.browse",
+    "self.copy",
+    "self.env",
+    "self.filtered",
+    "self.filtered_domain",
+    "self.mapped",
+    "self.search",
+    "self.sorted",
+    "self",
+)
+
+ODOO_MODEL_BASES = ("Model", "AbstractModel", "TransientModel")
+FRAME_NODES = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+SCOPE_NODES = (*FRAME_NODES, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
+MANIFEST_FILES = ("__manifest__.py", "__openerp__.py")
+
+#: Manifest keys whose default is True: `"installable": True` is superfluous.
+MANIFEST_KEYS_VALUES_TRUE = ("active", "installable")
+
+#: Odoo Apps store requirements for modules with a `price`.
+MANIFEST_REQUIRED_KEYS_APP = ("currency", "images", "license", "support")
+ODOO_REQUIRED_FILES_APP = ("static/description/index.html",)
+CATEGORY_ALLOWED_APP = (
+    "Accounting",
+    "Discuss",
+    "Document Management",
+    "eCommerce",
+    "Extra Tools",
+    "Human Resources",
+    "Industries",
+    "Localization",
+    "Manufacturing",
+    "Marketing",
+    "Point of Sale",
+    "Productivity",
+    "Project",
+    "Purchases",
+    "Sales",
+    "Tutorial",
+    "Warehouse",
+    "Website",
+)
+
+EMAIL_RE = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
+
+
+def enclosing(node: ast.AST, types: tuple) -> Optional[ast.AST]:
+    """Nearest ancestor of one of the given types (needs set_parents)."""
+    parent = getattr(node, "parent", None)
+    while parent is not None and not isinstance(parent, types):
+        parent = getattr(parent, "parent", None)
+    return parent
+
+
+def is_method(node: ast.AST) -> bool:
+    """A function defined directly in a class body."""
+    return isinstance(node, FUNCTION_NODES) and isinstance(enclosing(node, FRAME_NODES), ast.ClassDef)
+
+
+def walk_own_scope(node: ast.AST):
+    """Like ast.walk, without descending into nested functions and classes."""
+    todo = list(ast.iter_child_nodes(node))
+    while todo:
+        child = todo.pop()
+        yield child
+        if not isinstance(child, (*FUNCTION_NODES, ast.Lambda, ast.ClassDef)):
+            todo.extend(ast.iter_child_nodes(child))
+
+
+def collect_imports(tree: ast.AST) -> dict[str, str]:
+    """Map local names to what they import: {'r': 'requests', 'get': 'requests.get'}."""
+    imports: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imports[alias.asname or alias.name] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                imports[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return imports
+
+
+def static_call_name(node: ast.Call, imports: dict[str, str]) -> Optional[str]:
+    """Resolve a call through the module imports: requests.get(), get() -> 'requests.get'."""
+    func = node.func
+    lib_alias = func.value.id if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) else ""
+    lib_original = imports.get(lib_alias) or lib_alias
+    func_name = get_func_name(func)
+    return f"{lib_original}.{func_name}" if lib_original else imports.get(func_name)
+
+
+def odoo_model_base(node: ast.ClassDef, imports: dict[str, str]) -> Optional[ast.AST]:
+    """The base node when the class inherits models.Model/AbstractModel/TransientModel from odoo."""
+    for base in node.bases:
+        root = base
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if (
+            isinstance(root, ast.Name)
+            and imports.get(root.id, "").split(".")[0] == "odoo"
+            and get_func_name(base) in ODOO_MODEL_BASES
+        ):
+            return base
+    return None
+
+
+def class_attribute_names(node: ast.ClassDef) -> dict[str, ast.AST]:
+    """Names assigned in a class body -> assigned value."""
+    names = {}
+    for stmt in node.body:
+        if isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    names[target.id] = stmt.value
+    return names
+
+
+def find_manifest(path: Path) -> Optional[Path]:
+    """Walk up from a file to the manifest of the Odoo module containing it."""
+    for directory in path.resolve().parents:
+        for name in MANIFEST_FILES:
+            if (directory / name).is_file():
+                return directory / name
+    return None
+
+
+class ModelChecker(BaseChecker):
+    """Model, method and field definition checks."""
+
+    def visit_Module(self, node: ast.Module):
+        self.imports = collect_imports(node)
+        self.generic_visit(node)
+
+    def visit_ClassDef(self, node: ast.ClassDef):
+        model_base = odoo_model_base(node, self.imports)
+        attributes = class_attribute_names(node)
+        is_model_like = any("Model" in ast.unparse(base) for base in node.bases)
+        computes: set[str] = set()
+        methods = {stmt.name for stmt in node.body if isinstance(stmt, FUNCTION_NODES)}
+
+        for stmt in node.body:
+            if not isinstance(stmt, ast.Assign) or not isinstance(stmt.targets[0], ast.Name):
+                continue
+            target = stmt.targets[0].id
+            if is_model_like and target in ATTRIBUTE_DEPRECATED:
+                self.add_diagnostic("ODO042", f'attribute "{target}" deprecated', stmt.targets[0])
+            if isinstance(stmt.value, ast.Call) and get_dotted_name(stmt.value.func).startswith("fields."):
+                self._check_field(stmt.value, target, methods, computes if model_base is not None else None)
+
+        if model_base is not None:
+            for compute in computes:
+                self._check_no_write_in_compute(node, compute)
+            inherit = get_str_value(attributes["_inherit"]) if "_inherit" in attributes else ""
+            if (
+                get_func_name(model_base) == "TransientModel"
+                and Path(self.filename).resolve().parent.name.startswith("model")
+                and not (inherit or "").startswith("res.config")
+            ):
+                self.add_diagnostic(
+                    "ODO053",
+                    f"No wizard class for model directory. Transient models go in the wizard/ directory. "
+                    f"More info {GUIDELINES_URL}#directories",
+                    model_base,
+                    DiagnosticLevel.CONVENTION,
+                )
+        self._register_inherit(node, attributes)
+        self.generic_visit(node)
+
+    def _check_field(self, call: ast.Call, field_name: str, methods: set[str], computes: Optional[set[str]]):
+        label = field_name.replace("_", " ").title()
+        is_related = any(keyword.arg == "related" for keyword in call.keywords)
+        string_index = FIELDS_STRING_INDEX.get(get_func_name(call.func), 0)
+        for index, argument in enumerate(call.args):
+            if not is_related and index == string_index and get_str_value(argument) == label:
+                self._string_redundant(call)
+        for keyword in call.keywords:
+            value = keyword.value
+            if keyword.arg == "string" and not is_related and get_str_value(value) == label:
+                self._string_redundant(call)
+            elif keyword.arg in DEPRECATED_FIELD_PARAMETERS:
+                self.add_diagnostic(
+                    "ODO041",
+                    f'Field parameter "{keyword.arg}" is no longer supported. '
+                    f'Use "{DEPRECATED_FIELD_PARAMETERS[keyword.arg]}" instead.',
+                    call,
+                )
+            if keyword.arg == "compute" and computes is not None:
+                name = value.id if isinstance(value, ast.Name) else get_str_value(value)
+                if name:
+                    computes.add(name)
+            if isinstance(value, ast.Name) and value.id in methods:
+                if keyword.arg in ("compute", "search", "inverse"):
+                    self.add_diagnostic(
+                        "ODO054",
+                        f'Use string method name `"{value.id}"` to preserve inheritability.',
+                        value,
+                        DiagnosticLevel.ERROR,
+                    )
+                elif keyword.arg in ("default", "domain"):
+                    self.add_diagnostic(
+                        "ODO055",
+                        f"Use `{keyword.arg}=lambda self: self.{value.id}()` to preserve inheritability.",
+                        value,
+                        DiagnosticLevel.ERROR,
+                    )
+
+    def _string_redundant(self, call: ast.Call):
+        self.add_diagnostic(
+            "ODO043",
+            "The attribute string is redundant. String parameter equal to name of variable",
+            call,
+        )
+
+    def _check_no_write_in_compute(self, cls: ast.ClassDef, method_name: str):
+        for function in ast.walk(cls):
+            if not isinstance(function, FUNCTION_NODES) or function.name != method_name:
+                continue
+            for call in ast.walk(function):
+                if not isinstance(call, ast.Call) or get_func_name(call.func) != "write":
+                    continue
+                receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
+                is_self = isinstance(receiver, ast.Name) and receiver.id == "self"
+                root = self._root_assignation_name(function, call)
+                if is_self or root in BROWSE_RECORD_ROOTS or root.startswith("self.with_"):
+                    self.add_diagnostic(
+                        "ODO046",
+                        "Compute method calling `write`. Use `update` instead.",
+                        call,
+                        DiagnosticLevel.ERROR,
+                    )
+
+    @staticmethod
+    def _root_assignation_name(function: ast.AST, node: ast.AST) -> str:
+        """Follow a receiver back to `self`: `for rec in self.filtered(f): rec.write()` -> 'self.filtered'.
+
+        ponytail: last binding by line number inside the method, no real data
+        flow; branches and loop-carried rebinding are approximated.
+        """
+        libname = ""
+        for _ in range(50):
+            if isinstance(node, ast.Call):
+                node = node.func
+            elif isinstance(node, ast.Subscript):
+                node = node.value
+            elif isinstance(node, ast.Attribute):
+                libname = ast.unparse(node)
+                node = node.value
+            elif isinstance(node, ast.Name):
+                if node.id == "self":
+                    return libname or "self"
+                binding = None
+                for stmt in ast.walk(function):
+                    if getattr(stmt, "lineno", 0) > node.lineno:
+                        continue
+                    if (
+                        isinstance(stmt, ast.Assign)
+                        and isinstance(stmt.targets[0], ast.Name)
+                        and stmt.targets[0].id == node.id
+                    ):
+                        candidate = (stmt.lineno, stmt.value, None)
+                    elif isinstance(stmt, ast.For) and isinstance(stmt.target, ast.Name) and stmt.target.id == node.id:
+                        candidate = (stmt.lineno, stmt.iter, ast.unparse(stmt.iter))
+                    else:
+                        continue
+                    if binding is None or candidate[0] >= binding[0]:
+                        binding = candidate
+                if binding is None:
+                    return libname
+                node = binding[1]
+                libname = binding[2] or libname
+            else:
+                return libname
+        return libname
+
+    def _register_inherit(self, node: ast.ClassDef, attributes: dict[str, ast.AST]):
+        """consider-merging-classes-inherited: same _inherit twice in one module.
+
+        ponytail: reported as each later class is linted (one diagnostic per
+        extra class), not once per group like upstream, so it works with
+        per-file linting.
+        """
+        inherit = get_str_value(attributes["_inherit"]) if "_inherit" in attributes else None
+        if not inherit or "_name" in attributes:
+            return
+        manifest = find_manifest(Path(self.filename))
+        if manifest is None:
+            return
+        inherit_node = next(
+            stmt
+            for stmt in node.body
+            if isinstance(stmt, ast.Assign)
+            and isinstance(stmt.targets[0], ast.Name)
+            and stmt.targets[0].id == "_inherit"
+        )
+        location = f"{self.filename}:{inherit_node.lineno}:{inherit_node.col_offset}"
+        seen = self.shared.setdefault("inherits", {}).setdefault((manifest, inherit), [])
+        if location in seen:
+            return
+        if seen:
+            self.add_diagnostic(
+                "ODO058",
+                f'Consider merging classes inherited to "{inherit}" from {", ".join(seen)}.',
+                inherit_node,
+                DiagnosticLevel.REFACTOR,
+            )
+        seen.append(location)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef):
+        if is_method(node):
+            self._check_method(node)
+        self.generic_visit(node)
+
+    visit_AsyncFunctionDef = visit_FunctionDef  # noqa: N815 - ast.NodeVisitor naming
+
+    def _check_method(self, node: ast.FunctionDef):
+        cls = node.parent
+        if isinstance(cls, ast.ClassDef) and odoo_model_base(cls, self.imports) is not None:
+            newest = newest_odoo_version(self.config)
+            for version, methods in DEPRECATED_ODOO_MODEL_METHODS.items():
+                if node.name in methods and newest and version2tuple(version) <= version2tuple(newest):
+                    self.add_diagnostic(
+                        "ODO045",
+                        f"{node.name} has been deprecated by Odoo. Please look for alternatives.",
+                        node,
+                    )
+        if node.name == "name_get":
+            self.add_diagnostic(
+                "ODO044",
+                "'name_get' is deprecated. Use '_compute_display_name' instead. "
+                "More info at https://github.com/odoo/odoo/pull/122085.",
+                node,
+                DiagnosticLevel.ERROR,
+            )
+
+        there_is_super = any(
+            isinstance(child, ast.Call) and isinstance(child.func, ast.Name) and child.func.id == "super"
+            for child in ast.walk(node)
+        )
+        if not there_is_super:
+            return
+        for child in ast.walk(node):
+            if (
+                isinstance(child, ast.Attribute)
+                and child.attr == node.name
+                and child.attr in self.config.prohibited_method_override
+                and isinstance(child.value, ast.Call)
+                and get_func_name(child.value.func) == "super"
+            ):
+                self.add_diagnostic("ODO040", f'Prohibited override of "{node.name}" method.', node)
+        own_scope = list(walk_own_scope(node))
+        if (
+            node.name not in NO_MISSING_RETURN
+            and not any(isinstance(child, ast.Return) for child in own_scope)
+            and not any(isinstance(child, (ast.Yield, ast.YieldFrom)) for child in own_scope)
+        ):
+            self.add_diagnostic("ODO039", f"Missing `return` (`super` is used) in method {node.name}.", node)
+
+
+class CallChecker(BaseChecker):
+    """Checks on calls that need the module imports or the enclosing scope."""
+
+    def visit_Module(self, node: ast.Module):
+        self.imports = collect_imports(node)
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call):
+        call_name = static_call_name(node, self.imports)
+        func_source = ast.unparse(node.func)
+
+        if call_name in EXTERNAL_REQUEST_TIMEOUT_METHODS and not any(kw.arg == "timeout" for kw in node.keywords):
+            self.add_diagnostic(
+                "ODO049",
+                f"Use of external request method `{call_name}` without timeout. It could wait for a long time",
+                node,
+                DiagnosticLevel.ERROR,
+            )
+
+        if (
+            get_func_name(node.func) == "with_context"
+            and isinstance(node.func, ast.Attribute)
+            and node.args
+            # with_context(**ctx) is a keyword in the AST
+            and not node.keywords
+            # self.with_context(clean_context(self.env.context)) is fine
+            and not (
+                isinstance(node.args[0], ast.Call)
+                and static_call_name(node.args[0], self.imports) == "odoo.tools.clean_context"
+            )
+        ):
+            self.add_diagnostic(
+                "ODO050",
+                "Context overridden using dict. Better using kwargs "
+                f"`with_context(**{ast.unparse(node.args[0])})` or `with_context(key=value)`",
+                node,
+            )
+
+        if func_source.endswith("groupby") and (
+            func_source == "itertools.groupby"
+            or (not func_source.endswith("tools.groupby") and call_name == "itertools.groupby")
+        ):
+            self.add_diagnostic(
+                "ODO051",
+                "Used builtin function `itertools.groupby`. Prefer `odoo.tools.groupby` instead. "
+                "More info about https://github.com/odoo/odoo/issues/105376",
+                node,
+            )
+
+        scope = enclosing(node, SCOPE_NODES)
+        if (
+            isinstance(scope, FUNCTION_NODES)
+            and isinstance(scope.parent, ast.ClassDef)
+            and odoo_model_base(scope.parent, self.imports) is not None
+            and get_func_name(node.func) in ("search", "search_read")
+            and self._is_search_all(node, scope)
+        ):
+            self.add_diagnostic(
+                "ODO052",
+                f"Using an empty domain `{get_func_name(node.func)}([])` without a `limit` will load all records, "
+                "may impact performance.",
+                node,
+            )
+
+        self._check_super_mismatch(node)
+        self.generic_visit(node)
+
+    def _is_search_all(self, node: ast.Call, scope: ast.AST) -> bool:
+        domain = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "domain"), None)
+        if domain is None:
+            return False
+        limit_or_count = (
+            any(kw.arg in ("limit", "count") for kw in node.keywords)
+            or len(node.args) >= 3
+            or (get_func_name(node.func) == "search" and len(node.args) >= 5)
+        )
+        if limit_or_count:
+            return False
+        if isinstance(domain, ast.List):
+            return not domain.elts
+        if not isinstance(domain, ast.Name):
+            return False
+        # domain = []; ...; search(domain): the last assignment before the call
+        # must be an empty list, not extended in between
+        assignments = [
+            stmt
+            for stmt in walk_own_scope(scope)
+            if isinstance(stmt, (ast.Assign, ast.AugAssign))
+            and stmt.lineno <= node.lineno
+            and any(
+                isinstance(t, ast.Name) and t.id == domain.id
+                for t in (stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target])
+            )
+        ]
+        if not assignments:
+            return False
+        last = max(assignments, key=lambda stmt: stmt.lineno)
+        if not (isinstance(last, ast.Assign) and isinstance(last.value, ast.List) and not last.value.elts):
+            return False
+        return not any(
+            isinstance(call, ast.Call)
+            and last.lineno <= call.lineno <= node.lineno
+            and isinstance(call.func, ast.Attribute)
+            and isinstance(call.func.value, ast.Name)
+            and call.func.value.id == domain.id
+            and call.func.attr in ("append", "extend", "insert")
+            for call in walk_own_scope(scope)
+        )
+
+    def _check_super_mismatch(self, node: ast.Call):
+        if not (
+            isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Call)
+            and get_func_name(node.func.value.func) == "super"
+        ):
+            return
+        frame = enclosing(node, FRAME_NODES)
+        if not isinstance(frame, FUNCTION_NODES) or not isinstance(enclosing(frame, FRAME_NODES), ast.ClassDef):
+            return
+        called, defined = node.func.attr, frame.name
+        if called != defined and "queue" not in defined and "cache" not in defined:
+            self.add_diagnostic("ODO056", f"`super().{called}` mismatch but defined method is `{defined}`", node)
+
+
+class MiscChecker(BaseChecker):
+    """except-pass, no-raise-unlink, test-folder-imported, use-vim-comment."""
+
+    def visit_Module(self, node: ast.Module):
+        try:
+            tokens = list(tokenize.generate_tokens(io.StringIO(self.source_code).readline))
+        except (tokenize.TokenError, SyntaxError):
+            tokens = []
+        for token in tokens:
+            if token.type == tokenize.COMMENT and token.string.strip("# ").lower().startswith("vim:"):
+                location = ast.Constant(value=None, lineno=token.start[0], col_offset=token.start[1])
+                self.add_diagnostic("ODO060", "Use of vim comment", location)
+        self.generic_visit(node)
+
+    def visit_Try(self, node: ast.Try):
+        for handler in node.handlers:
+            if not handler.name and len(handler.body) == 1 and isinstance(handler.body[0], ast.Pass):
+                self.add_diagnostic(
+                    "ODO048",
+                    "pass into block except. If you really need to use the pass consider logging that exception",
+                    handler,
+                )
+        self.generic_visit(node)
+
+    def visit_Raise(self, node: ast.Raise):
+        function = enclosing(node, FUNCTION_NODES)
+        cls = getattr(function, "parent", None)
+        if (
+            function is not None
+            and function.name == "unlink"
+            and isinstance(cls, ast.ClassDef)
+            and {"_name", "_inherit"} & set(class_attribute_names(cls))
+        ):
+            self.add_diagnostic(
+                "ODO047",
+                "No exceptions should be raised inside unlink() functions. Use @api.ondelete instead",
+                node,
+                DiagnosticLevel.ERROR,
+            )
+        self.generic_visit(node)
+
+    def visit_Import(self, node: ast.Import):
+        self._check_test_folder(node, [alias.name.split(".")[0] for alias in node.names])
+
+    def visit_ImportFrom(self, node: ast.ImportFrom):
+        # from .tests import test_file / from . import tests
+        packages = node.module.split(".")[:1] if node.module else [alias.name for alias in node.names]
+        self._check_test_folder(node, packages)
+
+    def _check_test_folder(self, node: ast.AST, packages: list[str]):
+        path = Path(self.filename)
+        if path.name == "__init__.py" and isinstance(node.parent, ast.Module) and "tests" in packages:
+            self.add_diagnostic(
+                "ODO057",
+                f"Test folder imported in module {path.resolve().parent.name}",
+                node,
+                DiagnosticLevel.ERROR,
+            )

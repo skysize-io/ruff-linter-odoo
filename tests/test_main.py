@@ -25,6 +25,10 @@ from ruff_linter_odoo.config import Config
 #     W8150 relative import, C8101 required author, C8111 development_status,
 #     C8103 deprecated description, E8104 maintainers, C8112 missing README.
 #   * ODO036-ODO038 are Odoo-guideline rules with no upstream equivalent.
+#   * `# pylint: disable=<symbol>` comments are not honored yet, so rules whose
+#     fixtures carry one count those lines too (ODO046, ODO053, ODO058).
+#   * ODO058 reports every extra class inheriting the same model in a module
+#     (it works per file), upstream reports once per group.
 EXPECTED_DIAGNOSTICS = {
     "ODO001": 1,  # print-used (upstream W8116: 1)
     "ODO002": 4,  # invalid-commit (upstream E8102: 4)
@@ -58,6 +62,34 @@ EXPECTED_DIAGNOSTICS = {
     "ODO036": 3,  # module-level-translation (Odoo guidelines, _() in class-level field definitions)
     "ODO037": 0,  # route-type-json (Odoo guidelines, no 19.0 routes in the fixtures)
     "ODO038": 0,  # non-ascii-punctuation (Odoo guidelines, none in the fixtures)
+    "ODO039": 1,  # missing-return (upstream W8110: 1)
+    "ODO040": 0,  # prohibited-method-override (upstream W8107: 0, needs config)
+    "ODO041": 2,  # renamed-field-parameter (upstream W8111: 2)
+    "ODO042": 3,  # attribute-deprecated (upstream W8105: 3)
+    "ODO043": 31,  # attribute-string-redundant (upstream W8113: 31)
+    "ODO044": 1,  # deprecated-name-get (upstream E8146: 1)
+    "ODO045": 2,  # deprecated-odoo-model-method (upstream W8160: 2)
+    "ODO046": 19,  # no-write-in-compute (upstream E8135: 16, 3 pylint-disabled lines)
+    "ODO047": 2,  # no-raise-unlink (upstream E8140: 2)
+    "ODO048": 3,  # except-pass (upstream W8138: 3)
+    "ODO049": 51,  # external-request-timeout (upstream E8106: 51)
+    "ODO050": 3,  # context-overridden (upstream W8121: 3)
+    "ODO051": 2,  # bad-builtin-groupby (upstream W8155: 2)
+    "ODO052": 12,  # no-search-all (upstream W8163: 12)
+    "ODO053": 2,  # no-wizard-in-models (upstream C8113: 1, 1 pylint-disabled class)
+    "ODO054": 4,  # inheritable-method-string (upstream E8147: 4)
+    "ODO055": 2,  # inheritable-method-lambda (upstream E8148: 2)
+    "ODO056": 7,  # super-method-mismatch (upstream W8164: 7)
+    "ODO057": 3,  # test-folder-imported (upstream E8130: 3)
+    "ODO058": 4,  # consider-merging-classes-inherited (upstream R8180: 2, per class + 1 pylint-disabled)
+    "ODO059": 1,  # invalid-email (upstream R8181: 1)
+    "ODO060": 1,  # use-vim-comment (upstream W8202: 1)
+    "ODO061": 6,  # manifest-superfluous-key (upstream C8116: 6)
+    "ODO062": 0,  # category-allowed (upstream C8114: 0, needs config)
+    "ODO063": 1,  # category-allowed-app (upstream C8117: 1)
+    "ODO064": 6,  # manifest-required-key-app (upstream C8119: 5, license is not a required key here)
+    "ODO065": 0,  # missing-odoo-file (upstream C8115: 0, needs config)
+    "ODO066": 1,  # missing-odoo-file-app (upstream C8118: 1)
 }
 
 
@@ -540,6 +572,179 @@ class ManifestRulesTest(LintHelperMixin, unittest.TestCase):
         self.assertIn("ODO022", self.codes(self.lint_manifest(manifest)))
         extra = {"views/missing.xml": "<odoo/>"}
         self.assertNotIn("ODO022", self.codes(self.lint_manifest(manifest, extra_files=extra)))
+
+    def test_odo059_invalid_email(self):
+        bad = "{'name': 'x', 'support': 'not-an-email'}\n"
+        self.assertIn("ODO059", self.codes(self.lint_manifest(bad)))
+        self.assertNotIn("ODO059", self.codes(self.lint_manifest(bad.replace("not-an-email", "help@example.com"))))
+
+    def test_odo061_manifest_superfluous_key(self):
+        for key_value in ("'installable': True", "'auto_install': False", "'depends': []"):
+            manifest = f"{{'name': 'x', {key_value}}}\n"
+            self.assertIn("ODO061", self.codes(self.lint_manifest(manifest)), key_value)
+        manifest = "{'name': 'x', 'installable': False, 'depends': ['base']}\n"
+        self.assertNotIn("ODO061", self.codes(self.lint_manifest(manifest)))
+
+    def test_odo062_category_allowed(self):
+        manifest = "{'name': 'x', 'category': 'Custom'}\n"
+        self.assertNotIn("ODO062", self.codes(self.lint_manifest(manifest)))
+        config = Config(category_allowed=["Sales"])
+        self.assertIn("ODO062", self.codes(self.lint_manifest(manifest, config=config)))
+
+    def test_app_manifest_rules(self):
+        """ODO063, ODO064, ODO066 apply to Odoo Apps modules (with a price)."""
+        app = "{'name': 'x', 'price': 10, 'category': 'Custom'}\n"
+        codes = self.codes(self.lint_manifest(app))
+        self.assertIn("ODO063", codes)
+        self.assertEqual(codes.count("ODO064"), 4)  # currency, images, license, support
+        self.assertIn("ODO066", codes)
+        complete = (
+            "{'name': 'x', 'price': 10, 'category': 'Sales', 'currency': 'EUR', 'images': ['a.png'],"
+            " 'license': 'OPL-1', 'support': 'help@example.com'}\n"
+        )
+        codes = self.codes(self.lint_manifest(complete, extra_files={"static/description/index.html": "<p/>"}))
+        self.assertFalse({"ODO063", "ODO064", "ODO066"} & set(codes), codes)
+        self.assertNotIn("ODO064", self.codes(self.lint_manifest("{'name': 'x'}\n")))
+
+    def test_odo065_missing_odoo_file(self):
+        config = Config(odoo_required_files=["README.rst"])
+        self.assertIn("ODO065", self.codes(self.lint_manifest("{'name': 'x'}\n", config=config)))
+        extra = {"README.rst": "x"}
+        self.assertNotIn("ODO065", self.codes(self.lint_manifest("{'name': 'x'}\n", config=config, extra_files=extra)))
+
+
+MODEL = "from odoo import fields, models\n\n\nclass M(models.Model):\n    _name = 'm'\n"
+
+
+class ModelRulesTest(LintHelperMixin, unittest.TestCase):
+    """One positive + negative test per model/call rule (ODO039-ODO060)."""
+
+    def test_odo039_missing_return(self):
+        self.assert_code(MODEL + "    def action(self):\n        super().action()\n", "ODO039")
+        self.assert_no_code(MODEL + "    def action(self):\n        return super().action()\n", "ODO039")
+        self.assert_no_code(MODEL + "    def __init__(self):\n        super().__init__()\n", "ODO039")
+
+    def test_odo040_prohibited_method_override(self):
+        source = MODEL + "    def action(self):\n        return super().action()\n"
+        self.assert_code(source, "ODO040", config=Config(prohibited_method_override=["action"]))
+        self.assert_no_code(source, "ODO040")
+
+    def test_odo041_renamed_field_parameter(self):
+        self.assert_code(MODEL + "    a = fields.Char(select=True)\n", "ODO041")
+        self.assert_no_code(MODEL + "    a = fields.Char(index=True)\n", "ODO041")
+
+    def test_odo042_attribute_deprecated(self):
+        self.assert_code(MODEL + "    _defaults = {}\n", "ODO042")
+        self.assert_no_code("class M(object):\n    _defaults = {}\n", "ODO042")
+
+    def test_odo043_attribute_string_redundant(self):
+        self.assert_code(MODEL + "    partner_name = fields.Char('Partner Name')\n", "ODO043")
+        self.assert_code(MODEL + "    partner_name = fields.Char(string='Partner Name')\n", "ODO043")
+        self.assert_code(MODEL + "    user_id = fields.Many2one('res.users', 'User Id')\n", "ODO043")
+        self.assert_no_code(MODEL + "    partner_name = fields.Char('Customer')\n", "ODO043")
+        self.assert_no_code(MODEL + "    name = fields.Char('Name', related='x.name')\n", "ODO043")
+
+    def test_odo044_deprecated_name_get(self):
+        self.assert_code(MODEL + "    def name_get(self):\n        return []\n", "ODO044")
+        self.assert_no_code(MODEL + "    def _compute_display_name(self):\n        pass\n", "ODO044")
+
+    def test_odo045_deprecated_odoo_model_method(self):
+        source = MODEL + "    def fields_view_get(self):\n        return {}\n"
+        self.assert_code(source, "ODO045")
+        self.assert_no_code(source, "ODO045", config=Config(valid_odoo_versions=["15.0"]))
+
+    def test_odo046_no_write_in_compute(self):
+        head = MODEL + "    a = fields.Char(compute='_compute_a')\n\n    def _compute_a(self):\n"
+        self.assert_code(head + "        self.write({'a': 1})\n", "ODO046")
+        self.assert_code(head + "        for rec in self.filtered('b'):\n            rec.write({'a': 1})\n", "ODO046")
+        self.assert_no_code(head + "        self.update({'a': 1})\n", "ODO046")
+        self.assert_no_code(head + "        other = self._get()\n        other.write({'a': 1})\n", "ODO046")
+
+    def test_odo047_no_raise_unlink(self):
+        self.assert_code(MODEL + "    def unlink(self):\n        raise UserError(_('No'))\n", "ODO047")
+        self.assert_no_code(MODEL + "    def write(self, vals):\n        raise UserError(_('No'))\n", "ODO047")
+
+    def test_odo048_except_pass(self):
+        self.assert_code("try:\n    x()\nexcept Exception:\n    pass\n", "ODO048")
+        self.assert_no_code("try:\n    x()\nexcept Exception as e:\n    pass\n", "ODO048")
+        self.assert_no_code("try:\n    x()\nexcept Exception:\n    log()\n", "ODO048")
+
+    def test_odo049_external_request_timeout(self):
+        self.assert_code("import requests\nrequests.get('https://x')\n", "ODO049")
+        self.assert_code("from requests import post\npost('https://x')\n", "ODO049")
+        self.assert_no_code("import requests\nrequests.get('https://x', timeout=10)\n", "ODO049")
+
+    def test_odo050_context_overridden(self):
+        self.assert_code("def m(self):\n    return self.with_context({'a': 1})\n", "ODO050")
+        self.assert_no_code("def m(self, ctx):\n    return self.with_context(**ctx)\n", "ODO050")
+        self.assert_no_code(
+            "from odoo.tools import clean_context\n"
+            "def m(self):\n    return self.with_context(clean_context(self.env.context))\n",
+            "ODO050",
+        )
+
+    def test_odo051_bad_builtin_groupby(self):
+        self.assert_code("import itertools\nitertools.groupby([])\n", "ODO051")
+        self.assert_code("from itertools import groupby\ngroupby([])\n", "ODO051")
+        self.assert_no_code("from odoo.tools import groupby\ngroupby([])\n", "ODO051")
+
+    def test_odo052_no_search_all(self):
+        self.assert_code(MODEL + "    def m(self):\n        return self.search([])\n", "ODO052")
+        self.assert_code(
+            MODEL + "    def m(self):\n        domain = []\n        return self.search(domain)\n", "ODO052"
+        )
+        self.assert_no_code(MODEL + "    def m(self):\n        return self.search([], limit=1)\n", "ODO052")
+        self.assert_no_code(
+            MODEL
+            + "    def m(self):\n        domain = []\n        domain.append(1)\n        return self.search(domain)\n",
+            "ODO052",
+        )
+
+    def test_odo053_no_wizard_in_models(self):
+        source = "from odoo import models\n\n\nclass W(models.TransientModel):\n    _name = 'w'\n"
+        self.assert_code(source, "ODO053", filename="models/wizard.py")
+        self.assert_no_code(source, "ODO053", filename="wizard/wizard.py")
+        settings = source.replace("_name = 'w'", "_inherit = 'res.config.settings'")
+        self.assert_no_code(settings, "ODO053", filename="models/settings.py")
+
+    def test_odo054_inheritable_method_string(self):
+        self.assert_code(
+            MODEL + "    def _compute_a(self):\n        pass\n\n    a = fields.Char(compute=_compute_a)\n", "ODO054"
+        )
+        self.assert_no_code(MODEL + "    a = fields.Char(compute='_compute_a')\n", "ODO054")
+
+    def test_odo055_inheritable_method_lambda(self):
+        self.assert_code(
+            MODEL + "    def _default_a(self):\n        return 1\n\n    a = fields.Char(default=_default_a)\n",
+            "ODO055",
+        )
+        self.assert_no_code(MODEL + "    a = fields.Char(default=lambda self: self._default_a())\n", "ODO055")
+
+    def test_odo056_super_method_mismatch(self):
+        self.assert_code(MODEL + "    def write(self, vals):\n        return super().create(vals)\n", "ODO056")
+        self.assert_no_code(MODEL + "    def write(self, vals):\n        return super().write(vals)\n", "ODO056")
+
+    def test_odo057_test_folder_imported(self):
+        self.assert_code("from . import tests\n", "ODO057", filename="my_module/__init__.py")
+        self.assert_no_code("from . import models\n", "ODO057", filename="my_module/__init__.py")
+        self.assert_no_code("from . import tests\n", "ODO057", filename="my_module/other.py")
+
+    def test_odo058_consider_merging_classes_inherited(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            module = Path(tmpdir) / "my_module"
+            (module / "models").mkdir(parents=True)
+            (module / "__manifest__.py").write_text("{'name': 'x'}\n")
+            model = "from odoo import models\n\n\nclass A(models.Model):\n    _inherit = 'res.partner'\n"
+            (module / "models" / "a.py").write_text(model)
+            (module / "models" / "b.py").write_text(model)
+            (module / "models" / "c.py").write_text(model.replace("_inherit", "_name = 'x'\n    _inherit"))
+            linter = Linter(Config())
+            diagnostics = [d for f in ("a.py", "b.py", "c.py") for d in linter.lint_file(module / "models" / f)]
+        self.assertEqual([Path(d.filename).name for d in diagnostics if d.code == "ODO058"], ["b.py"])
+
+    def test_odo060_use_vim_comment(self):
+        self.assert_code("# vim:expandtab:smartindent\nx = 1\n", "ODO060")
+        self.assert_no_code("# vim is an editor\nx = 1\n", "ODO060")
 
 
 if __name__ == "__main__":

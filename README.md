@@ -118,6 +118,15 @@ license-allowed = [
     "Other proprietary",
 ]
 
+# Manifest categories accepted for non-app modules (ODO062, empty = any)
+category-allowed = []
+
+# Files every module must ship, relative to the module (ODO065)
+odoo-required-files = []
+
+# Methods that must not be overridden with a super() call (ODO040)
+prohibited-method-override = []
+
 # Exception classes whose string arguments must be translated (ODO023)
 odoo-exceptions = ["UserError", "ValidationError", "AccessError", "Warning"]
 
@@ -181,6 +190,38 @@ OCA013 (required author), OCA014 (`development_status`), OCA015 (deprecated
 | ODO036 | (Odoo guidelines) | `_()` called at module or class level | Warning |
 | ODO037 | (Odoo guidelines) | Route `type='json'` (deprecated alias of `'jsonrpc'`, Odoo >= 19.0) | Warning |
 | ODO038 | (Odoo guidelines) | Non-ASCII punctuation (em dash, curly quotes, ellipsis) in comments, docstrings, translated terms and Odoo exception messages | Convention |
+| ODO039 | missing-return (W8110) | Method calls `super()` but has no `return` | Warning |
+| ODO040 | prohibited-method-override (W8107) | Override of a method listed in `prohibited-method-override` | Warning |
+| ODO041 | renamed-field-parameter (W8111) | Field parameter renamed (`select` -> `index`, `digits_compute` -> `digits`) | Warning |
+| ODO042 | attribute-deprecated (W8105) | Old-API model attribute (`_columns`, `_defaults`, `length`) | Warning |
+| ODO043 | attribute-string-redundant (W8113) | Field `string` equal to the default label derived from its name | Warning |
+| ODO044 | deprecated-name-get (E8146) | `name_get` is deprecated, use `_compute_display_name` | Error |
+| ODO045 | deprecated-odoo-model-method (W8160) | Model method deprecated by Odoo (`fields_view_get` >= 16.0) | Warning |
+| ODO046 | no-write-in-compute (E8135) | Compute method calls `write` on its records, use `update` | Error |
+| ODO047 | no-raise-unlink (E8140) | Exception raised in `unlink()`, use `@api.ondelete` | Error |
+| ODO048 | except-pass (W8138) | Bare `except: pass` block | Warning |
+| ODO049 | external-request-timeout (E8106) | External request (requests, urllib, smtplib, ...) without `timeout` | Error |
+| ODO050 | context-overridden (W8121) | `with_context(dict)` replaces the whole context | Warning |
+| ODO051 | bad-builtin-groupby (W8155) | `itertools.groupby`, prefer `odoo.tools.groupby` | Warning |
+| ODO052 | no-search-all (W8163) | `search([])` / `search_read([])` without `limit` in a model method | Warning |
+| ODO053 | no-wizard-in-models (C8113) | `TransientModel` in a `models/` directory (wizards go in `wizard/`) | Convention |
+| ODO054 | inheritable-method-string (E8147) | `compute=_method` instead of `compute="_method"` | Error |
+| ODO055 | inheritable-method-lambda (E8148) | `default=_method` instead of `default=lambda self: self._method()` | Error |
+| ODO056 | super-method-mismatch (W8164) | `super().other()` called from a different method | Warning |
+| ODO057 | test-folder-imported (E8130) | `tests` imported from a module `__init__.py` | Error |
+| ODO058 | consider-merging-classes-inherited (R8180) | Several classes `_inherit` the same model in one module | Refactor |
+| ODO059 | invalid-email (R8181) | Manifest `support` is not a valid email | Refactor |
+| ODO060 | use-vim-comment (W8202) | `# vim:` modeline comment | Warning |
+| ODO061 | manifest-superfluous-key (C8116) | Manifest key set to its default value | Convention |
+| ODO062 | category-allowed (C8114) | Category not in `category-allowed` (off unless configured) | Convention |
+| ODO063 | category-allowed-app (C8117) | Odoo Apps module (`price`) with a non-store category | Convention |
+| ODO064 | manifest-required-key-app (C8119) | Odoo Apps module missing `currency`, `images`, `license` or `support` | Convention |
+| ODO065 | missing-odoo-file (C8115) | File listed in `odoo-required-files` is missing (off unless configured) | Convention |
+| ODO066 | missing-odoo-file-app (C8118) | Odoo Apps module missing `static/description/index.html` | Convention |
+
+ODO058 compares the classes of all files linted in the same run, so lint the
+whole module (or repository) at once. It reports every extra class, where
+upstream reports once per model.
 
 Unlike upstream, the translation checks (ODO008, ODO027–ODO032) also cover
 `_lt()` calls — a lazily-translated string has the same bugs.
@@ -194,9 +235,9 @@ those are Ruff's job — run `ruff check` alongside this tool (see below).
 Ruff-style `# noqa` comments are supported:
 
 ```python
-print("debugging")          # noqa           <- suppresses everything on this line
-print("debugging")          # noqa: ODO001   <- suppresses only ODO001
-cr.commit()                 # noqa: ODO001, ODO002
+print("debugging")  # noqa           <- suppresses everything on this line
+print("debugging")  # noqa: ODO001   <- suppresses only ODO001
+cr.commit()  # noqa: ODO001, ODO002
 ```
 
 ## Pre-commit Hook

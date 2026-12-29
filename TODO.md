@@ -72,9 +72,9 @@ row + upstream mapping, pin the count in EXPECTED_DIAGNOSTICS, and add focused t
 - [x] missing-readme (C8112) → OCA020
 - [x] website-manifest-key-not-valid-uri (W8114) → OCA021
 - [x] resource-not-exist (F8101) → OCA022
-- [ ] category-allowed / category-allowed-app (C8114/C8117) and the other `-app` variants
-      (manifest-required-key-app C8119, missing-odoo-file C8115/C8118) — deliberately
-      skipped: the Odoo app-store use case doesn't matter to us today
+- [x] category-allowed / category-allowed-app (C8114/C8117) and the other `-app` variants
+      (manifest-required-key-app C8119, missing-odoo-file C8115/C8118) → ODO062-ODO066
+      (2026-12-29), plus manifest-superfluous-key (C8116) → ODO061
 
 ### 4b. Python AST checks (remaining)
 - [x] translation family — DONE 2026-07-14: translation-required (C8107) → OCA023
@@ -95,26 +95,14 @@ row + upstream mapping, pin the count in EXPECTED_DIAGNOSTICS, and add focused t
       10-method list; odoo-addons-relative-import resolves the real module name by
       walking up to the manifest (+ Import form, migrations/tests exemptions)
 
-Still to port (unchanged priorities):
-- [ ] missing-return (W8110)
-- [ ] prohibited-method-override (W8107)
-- [ ] renamed-field-parameter (W8111)
-- [ ] attribute-deprecated (W8105), attribute-string-redundant (W8113)
-- [ ] deprecated-name-get (E8146), deprecated-odoo-model-method (W8160)
-- [ ] no-write-in-compute (E8135)
-- [ ] no-raise-unlink (E8140)
-- [ ] except-pass (W8138)
-- [ ] external-request-timeout (E8106)
-- [ ] context-overridden (W8121)
-- [ ] bad-builtin-groupby (W8155)
-- [ ] no-search-all (W8163)
-- [ ] no-wizard-in-models (C8113)
-- [ ] inheritable-method-string/lambda (E8147/E8148)
-- [ ] super-method-mismatch (W8164)
-- [ ] test-folder-imported (E8130)
-- [ ] consider-merging-classes-inherited (R8180)
-- [ ] invalid-email (R8181)
-- [ ] use-vim-comment (W8202)
+- [x] Port completed 2026-12-29: every remaining non-OCA rule is in, ODO039-ODO066
+      (mapping in the README table). Per-rule counts pinned against the fixtures; all
+      match upstream except where a fixture line carries a `# pylint: disable` comment
+      (ODO046, ODO053, ODO058, see item 5), ODO058 reporting per extra class instead of
+      per group, and ODO064 counting `license` (not a required key here).
+      The app-store rules (category-allowed-app, manifest-required-key-app,
+      missing-odoo-file-app) were ported too: they only fire on manifests with a `price`.
+      Not ported: development-status-allowed (C8111), OCA-only like the removed rules.
 
 Note: upstream also relied on pylint built-ins for some checks; anything not in the
 list above that we care about (e.g. eval-used) is ruff's own job — the README now

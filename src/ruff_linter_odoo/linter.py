@@ -9,7 +9,7 @@ from typing import Optional
 
 from .config import Config
 from .diagnostic import Diagnostic
-from .visitor import get_all_checkers
+from .visitor import get_all_checkers, set_parents
 
 #: Ruff-style inline suppression: `# noqa` or `# noqa: ODO001, ODO002`
 NOQA_RE = re.compile(r"#\s*noqa(?::\s*(?P<codes>[A-Z][A-Z0-9]*(?:[,\s]+[A-Z][A-Z0-9]*)*))?", re.IGNORECASE)
@@ -22,6 +22,8 @@ class Linter:
         """Initialize the linter with optional configuration."""
         self.config = config or Config()
         self.diagnostics: list[Diagnostic] = []
+        # Cross-file state shared by checkers (e.g. ODO058 inherited classes)
+        self.shared: dict = {}
 
     def lint_file(self, filepath: Path) -> list[Diagnostic]:
         """Lint a single Python file."""
@@ -37,8 +39,9 @@ class Linter:
             # Skip files with syntax errors - they should be caught by other tools
             return []
 
+        set_parents(tree)
         file_diagnostics = []
-        checkers = get_all_checkers(self.config, str(filepath), source_code)
+        checkers = get_all_checkers(self.config, str(filepath), source_code, self.shared)
 
         for checker in checkers:
             checker.visit(tree)

@@ -75,6 +75,12 @@ class Config:
             "Other proprietary",
         ]
     )
+    # Manifest `category` values accepted for non-app modules (ODO062, empty = any)
+    category_allowed: list[str] = field(default_factory=list)
+    # Files every module must ship, relative to the module (ODO065)
+    odoo_required_files: list[str] = field(default_factory=list)
+    # Methods that must not be overridden with a super() call (ODO040)
+    prohibited_method_override: list[str] = field(default_factory=list)
     # Translation checks
     odoo_exceptions: list[str] = field(default_factory=lambda: list(DEFAULT_ODOO_EXCEPTIONS))
 
@@ -116,6 +122,11 @@ class Config:
             disable=tool_config.get("disable", default.disable),
             manifest_required_keys=tool_config.get("manifest-required-keys", default.manifest_required_keys),
             license_allowed=tool_config.get("license-allowed", default.license_allowed),
+            category_allowed=tool_config.get("category-allowed", default.category_allowed),
+            odoo_required_files=tool_config.get("odoo-required-files", default.odoo_required_files),
+            prohibited_method_override=tool_config.get(
+                "prohibited-method-override", default.prohibited_method_override
+            ),
             odoo_exceptions=tool_config.get("odoo-exceptions", default.odoo_exceptions),
             exclude=tool_config.get("exclude", default.exclude),
         )
