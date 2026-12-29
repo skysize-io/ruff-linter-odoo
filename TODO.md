@@ -112,6 +112,31 @@ documents that ruff-linter-odoo runs *alongside* plain ruff, not instead of it.
 Sequential OCA0xx, mapping documented in the README (see rationale above and in the
 odoo_checkers.py module docstring).
 
+## 4d. Rules from Odoo's official AI skills (odoo/odoo 20.0 `skills/`) — 2026-12-29
+
+Precise, low-noise checks taken from odoo-guidelines / odoo-security:
+- [x] ODO002 also covers `cr.rollback()`
+- [x] ODO067 `Markup()` built from an f-string, `%` or `+` (XSS: formats before escaping)
+- [x] ODO068 `create` override without `@api.model_create_multi` (Odoo >= 12)
+- [x] ODO069 `_sql_constraints` (ignored since 19.0, use `models.Constraint`)
+- [x] ODO070 `models.Constraint/Index/UniqueIndex` attribute without a leading `_`
+- [x] ODO071 field and method sharing a name
+- [x] ODO072 one `inverse` method shared by several fields
+- [x] ODO073 `index=True` on a Boolean field
+- [x] ODO074 `_log_access = False` on a TransientModel
+- [x] ODO075 Many2one not `_id`, One2many/Many2many not `_ids`
+- [x] ODO076 `", ".join(...)` passed to `_()` (pass the list, it is formatted per language)
+- [x] ODO077 `@tagged` with both `at_install` and `post_install` (class runs twice)
+- [x] ODO078 `tests/test_*.py` not imported from `tests/__init__.py` (silently skipped)
+- [x] ODO079 `base` listed in manifest `depends`
+- [x] ODO080 `auth='bearer'` without `bearer_scope` (Odoo >= 20), `bearer_scope` without bearer auth
+- [x] ODO081 `odoo.http.request` used in a `models/` file
+
+Next candidates (more false positives, not done): ORM call in a loop,
+`.search().filtered()`, hand-built `'|'`/`'&'` domains, `csrf=False` on http routes,
+builtin `open()`, `.sudo().write(post)` in controllers, `==` on tokens, Monetary without
+currency. XML rules (t-raw, t-esc, csrf_token in forms, ir.access grants) need XML support.
+
 ## 5. Feature gaps (nice-to-have, after rules)
 
 - [x] `# noqa` support — ruff-style, tokenizer-based (comments only, not string

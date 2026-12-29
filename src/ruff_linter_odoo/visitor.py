@@ -58,6 +58,7 @@ def get_all_checkers(
     from .checkers.odoo_checkers import (
         CallChecker,
         CommitChecker,
+        GuidelinesChecker,
         ImportChecker,
         ManifestChecker,
         MethodChecker,
@@ -84,6 +85,7 @@ def get_all_checkers(
         ModelChecker,
         CallChecker,
         MiscChecker,
+        GuidelinesChecker,
     ]
 
     # Add manifest checker if this is a manifest file

@@ -159,7 +159,7 @@ OCA013 (required author), OCA014 (`development_status`), OCA015 (deprecated
 | Code | pylint-odoo | Description | Level |
 |------|-------------|-------------|-------|
 | ODO001 | print-used (W8116) | Print used. Use `logger` instead. | Warning |
-| ODO002 | invalid-commit (E8102) | Use of cr.commit() directly | Error |
+| ODO002 | invalid-commit (E8102) | Use of cr.commit() / cr.rollback() directly | Error |
 | ODO003 | sql-injection (E8103) | SQL injection risk. Use parameters | Error |
 | ODO005 | odoo-exception-warning (R8101) | `odoo.exceptions.Warning` is deprecated | Refactor |
 | ODO006 | method-compute (C8108) | Name of compute method should start with "_compute_" | Convention |
@@ -218,10 +218,28 @@ OCA013 (required author), OCA014 (`development_status`), OCA015 (deprecated
 | ODO064 | manifest-required-key-app (C8119) | Odoo Apps module missing `currency`, `images`, `license` or `support` | Convention |
 | ODO065 | missing-odoo-file (C8115) | File listed in `odoo-required-files` is missing (off unless configured) | Convention |
 | ODO066 | missing-odoo-file-app (C8118) | Odoo Apps module missing `static/description/index.html` | Convention |
+| ODO067 | (Odoo security) | `Markup()` built with an f-string, `%` or `+` (XSS: values inserted before escaping) | Error |
+| ODO068 | (Odoo guidelines) | `create` override without `@api.model_create_multi` (Odoo >= 12) | Warning |
+| ODO069 | (Odoo guidelines) | `_sql_constraints` is deprecated since 19.0, use `models.Constraint` | Warning |
+| ODO070 | (Odoo guidelines) | `models.Constraint`/`Index`/`UniqueIndex` on an attribute without a leading `_` (ignored) | Error |
+| ODO071 | (Odoo guidelines) | Field and method sharing a name | Error |
+| ODO072 | (Odoo guidelines) | One `inverse` method shared by several fields | Warning |
+| ODO073 | (Odoo guidelines) | `index=True` on a Boolean field | Warning |
+| ODO074 | (Odoo guidelines) | `_log_access = False` on a TransientModel | Warning |
+| ODO075 | (Odoo guidelines) | Many2one not ending in `_id`, One2many/Many2many not ending in `_ids` | Convention |
+| ODO076 | (Odoo guidelines) | `", ".join(...)` passed to `_()` instead of the list | Warning |
+| ODO077 | (Odoo guidelines) | `@tagged` with both `at_install` and `post_install` (runs twice) | Warning |
+| ODO078 | (Odoo guidelines) | `tests/test_*.py` not imported from `tests/__init__.py` (never runs) | Warning |
+| ODO079 | (Odoo guidelines) | `base` listed in manifest `depends` | Convention |
+| ODO080 | (Odoo guidelines) | `auth='bearer'` without `bearer_scope` (Odoo >= 20), or `bearer_scope` without bearer auth | Error |
+| ODO081 | (Odoo guidelines) | `odoo.http.request` used in a `models/` file | Warning |
 
 ODO058 compares the classes of all files linted in the same run, so lint the
 whole module (or repository) at once. It reports every extra class, where
 upstream reports once per model.
+
+ODO067-ODO081 come from the guidelines and security notes Odoo ships for AI
+agents ([odoo/odoo `skills/`](https://github.com/odoo/odoo/tree/20.0/skills)).
 
 Unlike upstream, the translation checks (ODO008, ODO027–ODO032) also cover
 `_lt()` calls — a lazily-translated string has the same bugs.

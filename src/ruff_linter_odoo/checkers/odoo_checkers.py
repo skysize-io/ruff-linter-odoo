@@ -274,18 +274,18 @@ class PrintChecker(BaseChecker):
 
 
 class CommitChecker(BaseChecker):
-    """Check for direct cr.commit() usage."""
+    """Check for direct cr.commit() / cr.rollback() usage."""
 
     def visit_Call(self, node: ast.Call):
-        """Check for cr.commit() calls."""
+        """Check for cr.commit() and cr.rollback() calls."""
         if (
             isinstance(node.func, ast.Attribute)
-            and node.func.attr == "commit"
+            and node.func.attr in ("commit", "rollback")
             and get_dotted_name(node.func.value) in CURSOR_EXPRESSIONS
         ):
             self.add_diagnostic(
                 "ODO002",
-                f"Use of cr.commit() directly - More info {GUIDELINES_URL}#never-commit-the-transaction",
+                f"Use of cr.{node.func.attr}() directly - More info {GUIDELINES_URL}#never-commit-the-transaction",
                 node,
                 DiagnosticLevel.ERROR,
             )
@@ -806,6 +806,7 @@ class ManifestChecker(BaseChecker):
         self._check_external_assets(manifest_dict, node)
         self._check_website(manifest_dict, node)
         self._check_support_email(manifest_dict, node)
+        self._check_depends_base()
         self._check_superfluous_keys()
         self._check_category_and_files(manifest_dict, node)
 
@@ -1024,6 +1025,18 @@ class ManifestChecker(BaseChecker):
                 self._key_node("support", node),
                 DiagnosticLevel.REFACTOR,
             )
+
+    def _check_depends_base(self):
+        depends = self._value_nodes.get("depends")
+        for element in getattr(depends, "elts", []):
+            if get_str_value(element) == "base":
+                self.add_diagnostic(
+                    "ODO079",
+                    "Don't list `base` in depends: it is added when depends is empty, "
+                    "and upgrading base upgrades every module anyway",
+                    element,
+                    DiagnosticLevel.CONVENTION,
+                )
 
     def _check_superfluous_keys(self):
         """Keys set to their default value: falsy, or True for active/installable."""
@@ -1784,3 +1797,220 @@ class MiscChecker(BaseChecker):
                 node,
                 DiagnosticLevel.ERROR,
             )
+
+
+#: Field types whose name should end in `_id` / `_ids`.
+RELATIONAL_SUFFIXES = {"Many2one": "_id", "One2many": "_ids", "Many2many": "_ids"}
+
+#: models.X declarations that are only picked up on `_`-prefixed attributes.
+MODEL_DECLARATIONS = ("Constraint", "Index", "UniqueIndex")
+
+
+def is_markup_call(node: ast.Call) -> bool:
+    return get_func_name(node.func) == "Markup"
+
+
+def is_unsafe_string_build(node: ast.AST) -> bool:
+    """f-string, '...' % x or '...' + x: formatting happens before Markup escapes."""
+    if isinstance(node, ast.JoinedStr):
+        return any(isinstance(value, ast.FormattedValue) for value in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mod, ast.Add)):
+        return get_str_value(node.left) is not None or get_str_value(node.right) is not None
+    return False
+
+
+class GuidelinesChecker(BaseChecker):
+    """Checks from the Odoo coding guidelines and security notes (odoo/odoo skills/)."""
+
+    def visit_Module(self, node: ast.Module):
+        self.imports = collect_imports(node)
+        self._check_test_file_imported(node)
+        self.generic_visit(node)
+
+    # --- calls -------------------------------------------------------------
+
+    def visit_Call(self, node: ast.Call):
+        if is_markup_call(node) and node.args and is_unsafe_string_build(node.args[0]):
+            self.add_diagnostic(
+                "ODO067",
+                "Markup() built with an f-string, % or +: the values are inserted before escaping (XSS). "
+                'Use Markup("<p>{x}</p>").format(x=value) or Markup("<p>%s</p>") % value.',
+                node,
+                DiagnosticLevel.ERROR,
+            )
+        if get_func_name(node.func) in TRANSLATION_METHODS:
+            for argument in [*node.args[1:], *(kw.value for kw in node.keywords)]:
+                if (
+                    isinstance(argument, ast.Call)
+                    and isinstance(argument.func, ast.Attribute)
+                    and argument.func.attr == "join"
+                    and get_str_value(argument.func.value) is not None
+                ):
+                    self.add_diagnostic(
+                        "ODO076",
+                        'Pass the list itself to _(): it is formatted per language ("a, b and c"), '
+                        "a manual join is not",
+                        argument,
+                    )
+        if get_func_name(node.func) == "tagged":
+            tags = {get_str_value(arg) for arg in node.args}
+            if {"at_install", "post_install"} <= tags:
+                self.add_diagnostic(
+                    "ODO077",
+                    "Test tagged both at_install and post_install runs twice. "
+                    "Keep the default post_install, or use ('at_install', '-post_install')",
+                    node,
+                )
+        if get_func_name(node.func) == "route":
+            self._check_route_bearer(node)
+        self.generic_visit(node)
+
+    def _check_route_bearer(self, node: ast.Call):
+        keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+        is_bearer = get_str_value(keywords.get("auth", ast.Constant(value=None))) == "bearer"
+        if is_bearer and "bearer_scope" not in keywords and odoo_version_at_least(self.config, (20, 0)):
+            self.add_diagnostic("ODO080", "auth='bearer' routes require bearer_scope", node, DiagnosticLevel.ERROR)
+        elif "bearer_scope" in keywords and not is_bearer:
+            self.add_diagnostic("ODO080", "bearer_scope is only valid with auth='bearer'", node, DiagnosticLevel.ERROR)
+
+    # --- imports -------------------------------------------------------------
+
+    def visit_ImportFrom(self, node: ast.ImportFrom):
+        if node.module == "odoo.http" and any(alias.name == "request" for alias in node.names):
+            self._check_request_in_models(node)
+
+    def visit_Attribute(self, node: ast.Attribute):
+        if (
+            node.attr == "request"
+            and isinstance(node.value, ast.Name)
+            and self.imports.get(node.value.id) in ("odoo.http", "openerp.http")
+        ):
+            self._check_request_in_models(node)
+        self.generic_visit(node)
+
+    def _check_request_in_models(self, node: ast.AST):
+        path = Path(self.filename).resolve()
+        # ir.http is the request dispatcher: request is always there
+        if path.parent.name == "models" and path.name != "ir_http.py":
+            self.add_diagnostic(
+                "ODO081",
+                "Don't use odoo.http.request in models: it is absent in crons, RPC, tests and the shell. "
+                "Pass what the model needs from the controller.",
+                node,
+            )
+
+    # --- classes ---------------------------------------------------------------
+
+    def visit_ClassDef(self, node: ast.ClassDef):
+        model_base = odoo_model_base(node, self.imports)
+        if model_base is not None:
+            self._check_model(node, get_func_name(model_base))
+        self.generic_visit(node)
+
+    def _check_model(self, node: ast.ClassDef, model_type: str):
+        methods = {stmt.name: stmt for stmt in node.body if isinstance(stmt, FUNCTION_NODES)}
+        inverses: dict[str, list[str]] = {}
+        for stmt in node.body:
+            if not isinstance(stmt, ast.Assign) or not isinstance(stmt.targets[0], ast.Name):
+                continue
+            name = stmt.targets[0].id
+            value = stmt.value
+            if name == "_sql_constraints" and odoo_version_at_least(self.config, (19, 0)):
+                self.add_diagnostic(
+                    "ODO069",
+                    "_sql_constraints is deprecated since 19.0 (ignored on master). "
+                    'Declare `_name_check = models.Constraint("CHECK (...)", "message")` instead.',
+                    stmt.targets[0],
+                )
+            if name == "_log_access" and model_type == "TransientModel" and get_constant(value) is False:
+                self.add_diagnostic(
+                    "ODO074",
+                    "Keep _log_access enabled on a TransientModel: the vacuum cleans records up by write_date",
+                    stmt.targets[0],
+                )
+            if not isinstance(value, ast.Call):
+                continue
+            dotted = get_dotted_name(value.func)
+            if dotted.startswith("models.") and value.func.attr in MODEL_DECLARATIONS and not name.startswith("_"):
+                self.add_diagnostic(
+                    "ODO070",
+                    f"models.{value.func.attr} must be assigned to an attribute starting with `_` "
+                    f"(`_{name}`), otherwise it is ignored",
+                    stmt.targets[0],
+                    DiagnosticLevel.ERROR,
+                )
+            if not dotted.startswith("fields."):
+                continue
+            field_type = value.func.attr
+            keywords = {kw.arg: kw.value for kw in value.keywords if kw.arg}
+            if name in methods:
+                self.add_diagnostic(
+                    "ODO071",
+                    f'Field "{name}" and method "{name}" share a name: one overrides the other',
+                    stmt.targets[0],
+                    DiagnosticLevel.ERROR,
+                )
+            if field_type == "Boolean" and get_constant(keywords.get("index")) is True:
+                self.add_diagnostic(
+                    "ODO073",
+                    "index=True on a Boolean field: a low-cardinality index wastes space and slows every write",
+                    keywords["index"],
+                )
+            suffix = RELATIONAL_SUFFIXES.get(field_type)
+            if suffix and not name.endswith(suffix):
+                self.add_diagnostic(
+                    "ODO075",
+                    f'{field_type} field "{name}" should end with "{suffix}"',
+                    stmt.targets[0],
+                    DiagnosticLevel.CONVENTION,
+                )
+            inverse = get_str_value(keywords.get("inverse", ast.Constant(value=None)))
+            if inverse:
+                inverses.setdefault(inverse, []).append(name)
+                if len(inverses[inverse]) == 2:
+                    self.add_diagnostic(
+                        "ODO072",
+                        f'Inverse method "{inverse}" shared by fields {", ".join(inverses[inverse])}: '
+                        "while it runs the sibling fields read as False",
+                        stmt.targets[0],
+                    )
+        create = methods.get("create")
+        if create is not None and odoo_version_at_least(self.config, (12, 0)):
+            decorators = {get_func_name(decorator) for decorator in create.decorator_list}
+            if "model_create_multi" not in decorators:
+                self.add_diagnostic(
+                    "ODO068",
+                    "Decorate create() with @api.model_create_multi and accept a list of vals",
+                    create,
+                )
+
+    # --- tests -------------------------------------------------------------------
+
+    def _check_test_file_imported(self, node: ast.Module):
+        path = Path(self.filename).resolve()
+        if path.parent.name != "tests" or not path.name.startswith("test_") or path.suffix != ".py":
+            return
+        init = path.parent / "__init__.py"
+        try:
+            init_tree = ast.parse(init.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            init_tree = ast.Module(body=[], type_ignores=[])
+        imported = set()
+        for stmt in ast.walk(init_tree):
+            if isinstance(stmt, ast.ImportFrom):
+                if stmt.module:
+                    imported.add(stmt.module.split(".")[0])  # from .test_x import ...
+                else:
+                    imported.update(alias.name for alias in stmt.names)  # from . import test_x
+        if path.stem not in imported:
+            location = ast.Constant(value=None, lineno=1, col_offset=0)
+            self.add_diagnostic(
+                "ODO078",
+                f"{path.name} is not imported from tests/__init__.py: its tests never run",
+                location,
+            )
+
+
+def get_constant(node: Optional[ast.AST]) -> Any:
+    """Value of a Constant node, None otherwise."""
+    return node.value if isinstance(node, ast.Constant) else None

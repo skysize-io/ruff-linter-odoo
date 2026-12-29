@@ -90,6 +90,22 @@ EXPECTED_DIAGNOSTICS = {
     "ODO064": 6,  # manifest-required-key-app (upstream C8119: 5, license is not a required key here)
     "ODO065": 0,  # missing-odoo-file (upstream C8115: 0, needs config)
     "ODO066": 1,  # missing-odoo-file-app (upstream C8118: 1)
+    # ODO067-ODO081: Odoo guidelines / security skills (odoo/odoo 20.0 skills/), no upstream
+    "ODO067": 0,  # markup-unsafe-format
+    "ODO068": 0,  # create-without-model-create-multi (fixtures import openerp, not odoo)
+    "ODO069": 0,  # sql-constraints-deprecated
+    "ODO070": 0,  # constraint-attribute-name
+    "ODO071": 0,  # field-method-name-collision
+    "ODO072": 1,  # shared-inverse
+    "ODO073": 0,  # boolean-index
+    "ODO074": 0,  # transient-log-access
+    "ODO075": 14,  # relational-field-suffix
+    "ODO076": 0,  # translation-manual-join
+    "ODO077": 0,  # tagged-both-install
+    "ODO078": 0,  # test-file-not-imported
+    "ODO079": 6,  # manifest-depends-base
+    "ODO080": 0,  # route-bearer-scope
+    "ODO081": 0,  # request-in-models
 }
 
 
@@ -612,6 +628,10 @@ class ManifestRulesTest(LintHelperMixin, unittest.TestCase):
         extra = {"README.rst": "x"}
         self.assertNotIn("ODO065", self.codes(self.lint_manifest("{'name': 'x'}\n", config=config, extra_files=extra)))
 
+    def test_odo079_manifest_depends_base(self):
+        self.assertIn("ODO079", self.codes(self.lint_manifest("{'name': 'x', 'depends': ['base', 'mail']}\n")))
+        self.assertNotIn("ODO079", self.codes(self.lint_manifest("{'name': 'x', 'depends': ['mail']}\n")))
+
 
 MODEL = "from odoo import fields, models\n\n\nclass M(models.Model):\n    _name = 'm'\n"
 
@@ -745,6 +765,101 @@ class ModelRulesTest(LintHelperMixin, unittest.TestCase):
     def test_odo060_use_vim_comment(self):
         self.assert_code("# vim:expandtab:smartindent\nx = 1\n", "ODO060")
         self.assert_no_code("# vim is an editor\nx = 1\n", "ODO060")
+
+
+class GuidelinesRulesTest(LintHelperMixin, unittest.TestCase):
+    """Rules from Odoo's official AI skills (ODO067-ODO081)."""
+
+    def test_odo002_rollback(self):
+        self.assert_code("def m(self):\n    self.env.cr.rollback()\n", "ODO002")
+
+    def test_odo067_markup_unsafe_format(self):
+        self.assert_code("from markupsafe import Markup\nMarkup(f'<p>{name}</p>')\n", "ODO067")
+        self.assert_code("from markupsafe import Markup\nMarkup('<p>%s</p>' % name)\n", "ODO067")
+        self.assert_code("from markupsafe import Markup\nMarkup('<p>' + name)\n", "ODO067")
+        self.assert_no_code("from markupsafe import Markup\nMarkup('<p>{x}</p>').format(x=name)\n", "ODO067")
+        self.assert_no_code("from markupsafe import Markup\nMarkup('<p>%s</p>') % name\n", "ODO067")
+
+    def test_odo068_create_without_model_create_multi(self):
+        body = "    def create(self, vals_list):\n        return super().create(vals_list)\n"
+        self.assert_code(MODEL + "    @api.model\n" + body, "ODO068")
+        self.assert_no_code(MODEL + "    @api.model_create_multi\n" + body, "ODO068")
+
+    def test_odo069_sql_constraints(self):
+        source = MODEL + "    _sql_constraints = []\n"
+        self.assert_code(source, "ODO069")
+        self.assert_no_code(source, "ODO069", config=Config(valid_odoo_versions=["18.0"]))
+
+    def test_odo070_constraint_attribute_name(self):
+        self.assert_code(MODEL + "    name_uniq = models.Constraint('UNIQUE(name)', 'Unique')\n", "ODO070")
+        self.assert_code(MODEL + "    name_idx = models.Index('(name)')\n", "ODO070")
+        self.assert_no_code(MODEL + "    _name_uniq = models.Constraint('UNIQUE(name)', 'Unique')\n", "ODO070")
+
+    def test_odo071_field_method_name_collision(self):
+        self.assert_code(MODEL + "    total = fields.Float()\n\n    def total(self):\n        return 1\n", "ODO071")
+        self.assert_no_code(
+            MODEL + "    total = fields.Float()\n\n    def _total(self):\n        return 1\n", "ODO071"
+        )
+
+    def test_odo072_shared_inverse(self):
+        self.assert_code(
+            MODEL + "    a = fields.Char(inverse='_inv')\n    b = fields.Char(inverse='_inv')\n", "ODO072"
+        )
+        self.assert_no_code(
+            MODEL + "    a = fields.Char(inverse='_inv_a')\n    b = fields.Char(inverse='_inv_b')\n", "ODO072"
+        )
+
+    def test_odo073_boolean_index(self):
+        self.assert_code(MODEL + "    flag = fields.Boolean(index=True)\n", "ODO073")
+        self.assert_no_code(MODEL + "    code = fields.Char(index=True)\n", "ODO073")
+
+    def test_odo074_transient_log_access(self):
+        transient = "from odoo import models\n\n\nclass W(models.TransientModel):\n    _name = 'w'\n"
+        self.assert_code(transient + "    _log_access = False\n", "ODO074")
+        self.assert_no_code(MODEL + "    _log_access = False\n", "ODO074")
+
+    def test_odo075_relational_field_suffix(self):
+        self.assert_code(MODEL + "    partner = fields.Many2one('res.partner')\n", "ODO075")
+        self.assert_code(MODEL + "    lines = fields.One2many('x', 'm_id')\n", "ODO075")
+        self.assert_no_code(MODEL + "    partner_id = fields.Many2one('res.partner')\n", "ODO075")
+        self.assert_no_code(MODEL + "    tag_ids = fields.Many2many('x')\n", "ODO075")
+
+    def test_odo076_translation_manual_join(self):
+        self.assert_code("def m(self, names):\n    self.env._('Missing: %s', ', '.join(names))\n", "ODO076")
+        self.assert_no_code("def m(self, names):\n    self.env._('Missing: %s', names)\n", "ODO076")
+
+    def test_odo077_tagged_both_install(self):
+        self.assert_code("@tagged('at_install', 'post_install')\nclass T:\n    pass\n", "ODO077")
+        self.assert_no_code("@tagged('at_install', '-post_install')\nclass T:\n    pass\n", "ODO077")
+
+    def test_odo078_test_file_not_imported(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tests_dir = Path(tmpdir) / "tests"
+            tests_dir.mkdir()
+            (tests_dir / "__init__.py").write_text("from . import test_a\nfrom .test_b import TestB\n")
+            for name in ("test_a", "test_b", "test_c"):
+                (tests_dir / f"{name}.py").write_text("x = 1\n")
+            linter = Linter(Config())
+            flagged = [
+                name
+                for name in ("test_a", "test_b", "test_c")
+                if "ODO078" in self.codes(linter.lint_file(tests_dir / f"{name}.py"))
+            ]
+        self.assertEqual(flagged, ["test_c"])
+
+    def test_odo080_route_bearer_scope(self):
+        head = "from odoo import http\n\n\nclass C(http.Controller):\n"
+        bearer = head + "    @http.route('/x', auth='bearer')\n    def x(self):\n        pass\n"
+        self.assert_code(bearer, "ODO080", config=Config(valid_odoo_versions=["20.0"]))
+        self.assert_no_code(bearer, "ODO080")
+        scoped = head + "    @http.route('/x', auth='user', bearer_scope='x')\n    def x(self):\n        pass\n"
+        self.assert_code(scoped, "ODO080")
+
+    def test_odo081_request_in_models(self):
+        self.assert_code("from odoo.http import request\n", "ODO081", filename="models/res_partner.py")
+        self.assert_code("from odoo import http\nx = http.request\n", "ODO081", filename="models/res_partner.py")
+        self.assert_no_code("from odoo.http import request\n", "ODO081", filename="controllers/main.py")
+        self.assert_no_code("from odoo.http import request\n", "ODO081", filename="models/ir_http.py")
 
 
 if __name__ == "__main__":
