@@ -3,7 +3,6 @@
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -99,7 +98,7 @@ class Config:
     )
 
     @classmethod
-    def from_pyproject_toml(cls, path: Optional[Path] = None) -> "Config":
+    def from_pyproject_toml(cls, path: Path | None = None) -> "Config":
         """Load configuration from pyproject.toml."""
         if path is None:
             path = Path.cwd() / "pyproject.toml"

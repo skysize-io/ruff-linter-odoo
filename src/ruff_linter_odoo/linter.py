@@ -5,7 +5,6 @@ import io
 import re
 import tokenize
 from pathlib import Path
-from typing import Optional
 
 from .config import Config
 from .diagnostic import Diagnostic
@@ -18,7 +17,7 @@ NOQA_RE = re.compile(r"#\s*noqa(?::\s*(?P<codes>[A-Z][A-Z0-9]*(?:[,\s]+[A-Z][A-Z
 class Linter:
     """Main linter class that orchestrates the linting process."""
 
-    def __init__(self, config: Optional[Config] = None):
+    def __init__(self, config: Config | None = None):
         """Initialize the linter with optional configuration."""
         self.config = config or Config()
         self.diagnostics: list[Diagnostic] = []

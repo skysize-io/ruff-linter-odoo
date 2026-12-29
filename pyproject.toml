@@ -7,7 +7,7 @@ name = "ruff-linter-odoo"
 version = "0.7.0"
 description = "A modern, standalone linting tool for Odoo modules with Ruff-compatible output"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "AGPL-3.0-or-later"
 authors = [
     {name = "Skysize", email = "baa@skysize.io"}
@@ -17,10 +17,10 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Quality Assurance",
 ]
 dependencies = [
@@ -48,11 +48,11 @@ where = ["src"]
 
 [tool.black]
 line-length = 119
-target-version = ["py39"]
+target-version = ["py310"]
 
 [tool.ruff]
 line-length = 119
-target-version = "py39"
+target-version = "py310"
 exclude = [
     ".git",
     ".tox",

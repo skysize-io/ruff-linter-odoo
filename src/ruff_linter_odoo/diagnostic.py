@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
 
 
 class DiagnosticLevel(Enum):
@@ -25,8 +24,8 @@ class Diagnostic:
     line: int
     column: int
     level: DiagnosticLevel
-    end_line: Optional[int] = None
-    end_column: Optional[int] = None
+    end_line: int | None = None
+    end_column: int | None = None
     fix_available: bool = False
 
     def to_dict(self):

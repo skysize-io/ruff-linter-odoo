@@ -16,7 +16,7 @@ import re
 import tokenize
 from collections import Counter
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlparse, urlsplit
 
 from ..diagnostic import DiagnosticLevel
@@ -105,7 +105,7 @@ def get_func_name(func: ast.AST) -> str:
     return ""
 
 
-def get_str_value(node: ast.AST) -> Optional[str]:
+def get_str_value(node: ast.AST) -> str | None:
     """Return the string value of a Constant or (best-effort) JoinedStr node."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
@@ -126,7 +126,7 @@ def get_dotted_name(node: ast.AST) -> str:
     return ".".join(reversed(parts))
 
 
-def parse_printf(fmt: str) -> tuple[int, set[str], Optional[tuple[str, Optional[str]]]]:
+def parse_printf(fmt: str) -> tuple[int, set[str], tuple[str, str | None] | None]:
     """Parse a %-format string.
 
     Returns (positional_count, named_keys, error) where error is None,
@@ -231,7 +231,7 @@ def version2tuple(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def newest_odoo_version(config) -> Optional[str]:
+def newest_odoo_version(config) -> str | None:
     """Newest configured Odoo series ('19.0'), None if none parses."""
     versions = []
     for version in config.valid_odoo_versions:
@@ -792,7 +792,7 @@ class ManifestChecker(BaseChecker):
         manifest_dict = self._dict_to_python(manifest_node)
         self._key_nodes: dict[str, ast.AST] = {}
         self._value_nodes: dict[str, ast.AST] = {}
-        for key, value in zip(manifest_node.keys, manifest_node.values):
+        for key, value in zip(manifest_node.keys, manifest_node.values, strict=True):
             if isinstance(key, ast.Constant) and isinstance(key.value, str):
                 self._key_nodes[key.value] = key
                 self._value_nodes[key.value] = value
@@ -820,7 +820,7 @@ class ManifestChecker(BaseChecker):
         """Directory containing the manifest file."""
         return Path(self.filename).resolve().parent
 
-    def _find_manifest_dict_node(self, node: ast.Module) -> Optional[ast.Dict]:
+    def _find_manifest_dict_node(self, node: ast.Module) -> ast.Dict | None:
         """Find the manifest dictionary AST node."""
         for item in node.body:
             if isinstance(item, ast.Assign):
@@ -836,7 +836,7 @@ class ManifestChecker(BaseChecker):
     def _dict_to_python(self, node: ast.Dict) -> dict[str, Any]:
         """Convert AST Dict to Python dict."""
         result = {}
-        for key, value in zip(node.keys, node.values):
+        for key, value in zip(node.keys, node.values, strict=True):
             if key is None:
                 continue
             key_name = self._get_constant_value(key)
@@ -1303,7 +1303,7 @@ CATEGORY_ALLOWED_APP = (
 EMAIL_RE = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
 
 
-def enclosing(node: ast.AST, types: tuple) -> Optional[ast.AST]:
+def enclosing(node: ast.AST, types: tuple) -> ast.AST | None:
     """Nearest ancestor of one of the given types (needs set_parents)."""
     parent = getattr(node, "parent", None)
     while parent is not None and not isinstance(parent, types):
@@ -1339,7 +1339,7 @@ def collect_imports(tree: ast.AST) -> dict[str, str]:
     return imports
 
 
-def static_call_name(node: ast.Call, imports: dict[str, str]) -> Optional[str]:
+def static_call_name(node: ast.Call, imports: dict[str, str]) -> str | None:
     """Resolve a call through the module imports: requests.get(), get() -> 'requests.get'."""
     func = node.func
     lib_alias = func.value.id if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) else ""
@@ -1348,7 +1348,7 @@ def static_call_name(node: ast.Call, imports: dict[str, str]) -> Optional[str]:
     return f"{lib_original}.{func_name}" if lib_original else imports.get(func_name)
 
 
-def odoo_model_base(node: ast.ClassDef, imports: dict[str, str]) -> Optional[ast.AST]:
+def odoo_model_base(node: ast.ClassDef, imports: dict[str, str]) -> ast.AST | None:
     """The base node when the class inherits models.Model/AbstractModel/TransientModel from odoo."""
     for base in node.bases:
         root = base
@@ -1374,7 +1374,7 @@ def class_attribute_names(node: ast.ClassDef) -> dict[str, ast.AST]:
     return names
 
 
-def find_manifest(path: Path) -> Optional[Path]:
+def find_manifest(path: Path) -> Path | None:
     """Walk up from a file to the manifest of the Odoo module containing it."""
     for directory in path.resolve().parents:
         for name in MANIFEST_FILES:
@@ -1425,7 +1425,7 @@ class ModelChecker(BaseChecker):
         self._register_inherit(node, attributes)
         self.generic_visit(node)
 
-    def _check_field(self, call: ast.Call, field_name: str, methods: set[str], computes: Optional[set[str]]):
+    def _check_field(self, call: ast.Call, field_name: str, methods: set[str], computes: set[str] | None):
         label = field_name.replace("_", " ").title()
         is_related = any(keyword.arg == "related" for keyword in call.keywords)
         string_index = FIELDS_STRING_INDEX.get(get_func_name(call.func), 0)
@@ -2113,6 +2113,6 @@ class GuidelinesChecker(BaseChecker):
             )
 
 
-def get_constant(node: Optional[ast.AST]) -> Any:
+def get_constant(node: ast.AST | None) -> Any:
     """Value of a Constant node, None otherwise."""
     return node.value if isinstance(node, ast.Constant) else None

@@ -1,7 +1,6 @@
 """AST visitor base classes and checker registry."""
 
 import ast
-from typing import Optional
 
 from .config import Config
 from .diagnostic import Diagnostic, DiagnosticLevel
@@ -10,7 +9,7 @@ from .diagnostic import Diagnostic, DiagnosticLevel
 class BaseChecker(ast.NodeVisitor):
     """Base class for all AST-based checkers."""
 
-    def __init__(self, config: Config, filename: str, source_code: str, shared: Optional[dict] = None):
+    def __init__(self, config: Config, filename: str, source_code: str, shared: dict | None = None):
         """Initialize the checker."""
         self.config = config
         self.shared = {} if shared is None else shared
@@ -51,9 +50,7 @@ def set_parents(tree: ast.AST):
             child.parent = node
 
 
-def get_all_checkers(
-    config: Config, filename: str, source_code: str, shared: Optional[dict] = None
-) -> list[BaseChecker]:
+def get_all_checkers(config: Config, filename: str, source_code: str, shared: dict | None = None) -> list[BaseChecker]:
     """Get all registered checkers."""
     from .checkers.odoo_checkers import (
         CallChecker,
