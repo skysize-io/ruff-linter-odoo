@@ -233,6 +233,8 @@ OCA013 (required author), OCA014 (`development_status`), OCA015 (deprecated
 | ODO079 | (Odoo guidelines) | `base` listed in manifest `depends` | Convention |
 | ODO080 | (Odoo guidelines) | `auth='bearer'` without `bearer_scope` (Odoo >= 20), or `bearer_scope` without bearer auth | Error |
 | ODO081 | (Odoo guidelines) | `odoo.http.request` used in a `models/` file | Warning |
+| ODO082 | (Odoo guidelines) | ORM call (`create`, `search`, `search_count`, `search_read`, `_read_group`) on a model inside a `for` loop or comprehension (not in `tests/`) | Warning |
+| ODO083 | (Odoo security) | `csrf=False` on an http route accepting both GET and POST (no or mixed `methods`) | Error |
 
 ODO058 compares the classes of all files linted in the same run, so lint the
 whole module (or repository) at once. It reports every extra class, where

@@ -1799,6 +1799,26 @@ class MiscChecker(BaseChecker):
             )
 
 
+#: ORM methods that hit the database once per call (ODO082).
+#: browse() is left out: it does not query by itself.
+ORM_LOOP_METHODS = ("create", "search", "search_count", "search_read", "_read_group", "read_group")
+
+#: Recordset methods that only change the environment, looked through by ODO082.
+ENV_WRAPPERS = ("sudo", "with_context", "with_company", "with_user", "with_env")
+
+
+def strip_env_wrappers(node: ast.AST) -> ast.AST:
+    """self.env['x'].sudo().with_context(a=1) -> self.env['x']."""
+    while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ENV_WRAPPERS:
+        node = node.func.value
+    return node
+
+
+def is_env_subscript(node: ast.AST) -> bool:
+    """self.env['x'], env['x'], request.env['x']."""
+    return isinstance(node, ast.Subscript) and get_dotted_name(node.value).split(".")[-1] == "env"
+
+
 #: Field types whose name should end in `_id` / `_ids`.
 RELATIONAL_SUFFIXES = {"Many2one": "_id", "One2many": "_ids", "Many2many": "_ids"}
 
@@ -1863,7 +1883,89 @@ class GuidelinesChecker(BaseChecker):
                 )
         if get_func_name(node.func) == "route":
             self._check_route_bearer(node)
+            self._check_route_csrf(node)
         self.generic_visit(node)
+
+    def _check_route_csrf(self, node: ast.Call):
+        keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+        if get_constant(keywords.get("csrf")) is not False:
+            return
+        if get_str_value(keywords.get("type", ast.Constant(value="http"))) != "http":
+            return
+        methods = keywords.get("methods")
+        allowed = {(get_str_value(elt) or "").upper() for elt in getattr(methods, "elts", [])}
+        # Odoo never checks CSRF on GET/HEAD/OPTIONS/TRACE: csrf=False only matters
+        # for the other methods. A GET-only route is fine, a POST-only one is a webhook.
+        safe = {"GET", "HEAD", "OPTIONS", "TRACE"}
+        if methods is None or not allowed or (allowed & safe and allowed - safe):
+            self.add_diagnostic(
+                "ODO083",
+                "csrf=False on an http route that accepts GET and POST: a cross-site form can POST to it "
+                "without a token. Restrict it with methods=['POST'] (webhooks) or keep CSRF on.",
+                node,
+                DiagnosticLevel.ERROR,
+            )
+
+    # --- ORM calls in loops ------------------------------------------------------
+
+    def visit_For(self, node: ast.For):
+        if not self._is_test_file():
+            for child in node.body:
+                self._check_loop_calls(child)
+        self.generic_visit(node)
+
+    visit_AsyncFor = visit_For  # noqa: N815 - ast.NodeVisitor naming
+
+    def visit_ListComp(self, node: ast.AST):
+        if not self._is_test_file():
+            elements = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+            for element in elements:
+                self._check_loop_calls(element)
+        self.generic_visit(node)
+
+    visit_SetComp = visit_GeneratorExp = visit_DictComp = visit_ListComp  # noqa: N815
+
+    def _is_test_file(self) -> bool:
+        return "tests" in Path(self.filename).resolve().parts
+
+    def _check_loop_calls(self, root: ast.AST):
+        # nested loops visit the same call twice
+        reported = self.__dict__.setdefault("_orm_loop_reported", set())
+        nodes = [root, *walk_own_scope(root)]
+        for call in nodes:
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr in ORM_LOOP_METHODS
+                and (self.filename, call.lineno, call.col_offset) not in reported
+                and self._is_model_receiver(call.func.value, call)
+            ):
+                continue
+            reported.add((self.filename, call.lineno, call.col_offset))
+            self.add_diagnostic(
+                "ODO082",
+                f"ORM call `{call.func.attr}` in a loop runs one query per iteration. "
+                "Batch it: one call for the whole collection (create(vals_list), a single search, _read_group).",
+                call,
+            )
+
+    def _is_model_receiver(self, node: ast.AST, call: ast.AST) -> bool:
+        """self.env['x'], a variable assigned from it, or self in a model class (through sudo()/with_*())."""
+        node = strip_env_wrappers(node)
+        if is_env_subscript(node):
+            return True
+        if not isinstance(node, ast.Name):
+            return False
+        function = enclosing(call, FUNCTION_NODES)
+        if node.id == "self":
+            cls = getattr(function, "parent", None)
+            return isinstance(cls, ast.ClassDef) and odoo_model_base(cls, self.imports) is not None
+        return function is not None and any(
+            isinstance(stmt, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == node.id for t in stmt.targets)
+            and is_env_subscript(strip_env_wrappers(stmt.value))
+            for stmt in walk_own_scope(function)
+        )
 
     def _check_route_bearer(self, node: ast.Call):
         keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}

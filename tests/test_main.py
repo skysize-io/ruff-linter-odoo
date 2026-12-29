@@ -106,6 +106,8 @@ EXPECTED_DIAGNOSTICS = {
     "ODO079": 6,  # manifest-depends-base
     "ODO080": 0,  # route-bearer-scope
     "ODO081": 0,  # request-in-models
+    "ODO082": 0,  # orm-call-in-loop
+    "ODO083": 0,  # csrf-disabled-on-get-and-post
 }
 
 
@@ -860,6 +862,42 @@ class GuidelinesRulesTest(LintHelperMixin, unittest.TestCase):
         self.assert_code("from odoo import http\nx = http.request\n", "ODO081", filename="models/res_partner.py")
         self.assert_no_code("from odoo.http import request\n", "ODO081", filename="controllers/main.py")
         self.assert_no_code("from odoo.http import request\n", "ODO081", filename="models/ir_http.py")
+
+    def test_odo082_orm_call_in_loop(self):
+        loop = "def m(self, ids):\n    for i in ids:\n        "
+        self.assert_code(loop + "self.env['res.partner'].search([('id', '=', i)])\n", "ODO082")
+        self.assert_code(loop + "self.env['res.partner'].sudo().create({'name': i})\n", "ODO082")
+        self.assert_code(
+            "def m(self, ids):\n    Partner = self.env['res.partner']\n"
+            "    for i in ids:\n        Partner.search_count([])\n",
+            "ODO082",
+        )
+        self.assert_code(
+            "def m(self, ids):\n    return [self.env['x'].search([('a', '=', i)]) for i in ids]\n", "ODO082"
+        )
+        self.assert_code(
+            MODEL + "    def m(self, vals_list):\n        for vals in vals_list:\n            self.create(vals)\n",
+            "ODO082",
+        )
+        # one batched call, a call outside the loop, a non-model receiver, a while batch loop, tests
+        self.assert_no_code("def m(self, vals_list):\n    self.env['x'].create(vals_list)\n", "ODO082")
+        self.assert_no_code("def m(self):\n    for r in self.env['x'].search([]):\n        r.name\n", "ODO082")
+        self.assert_no_code(loop + "re.search('a', i)\n", "ODO082")
+        self.assert_no_code(loop + "self.env['x'].browse(i)\n", "ODO082")
+        self.assert_no_code("def m(self):\n    while True:\n        self.env['x'].search([], limit=100)\n", "ODO082")
+        self.assert_no_code(loop + "self.env['x'].create({})\n", "ODO082", filename="tests/test_x.py")
+
+    def test_odo083_csrf_disabled_on_get_and_post(self):
+        def route(args):
+            return f"from odoo import http\n\n\n@http.route('/x', {args})\ndef x():\n    pass\n"
+
+        self.assert_code(route("type='http', csrf=False"), "ODO083")
+        self.assert_code(route("csrf=False"), "ODO083")
+        self.assert_code(route("csrf=False, methods=['GET', 'POST']"), "ODO083")
+        self.assert_no_code(route("csrf=False, methods=['POST']"), "ODO083")
+        self.assert_no_code(route("csrf=False, methods=['GET']"), "ODO083")
+        self.assert_no_code(route("type='jsonrpc', csrf=False"), "ODO083")
+        self.assert_no_code(route("type='http'"), "ODO083")
 
 
 if __name__ == "__main__":

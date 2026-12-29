@@ -132,10 +132,17 @@ Precise, low-noise checks taken from odoo-guidelines / odoo-security:
 - [x] ODO080 `auth='bearer'` without `bearer_scope` (Odoo >= 20), `bearer_scope` without bearer auth
 - [x] ODO081 `odoo.http.request` used in a `models/` file
 
-Next candidates (more false positives, not done): ORM call in a loop,
-`.search().filtered()`, hand-built `'|'`/`'&'` domains, `csrf=False` on http routes,
-builtin `open()`, `.sudo().write(post)` in controllers, `==` on tokens, Monetary without
-currency. XML rules (t-raw, t-esc, csrf_token in forms, ir.access grants) need XML support.
+- [x] ODO082 ORM call on a model in a `for` loop / comprehension. Only `self.env[...]`,
+      a variable assigned from it, or `self` in a model; sudo()/with_*() looked through.
+      `while` loops (bounded batches), `browse` (no query by itself) and tests/ skipped.
+- [x] ODO083 `csrf=False` on an http route accepting GET and POST. Odoo never checks
+      CSRF on GET/HEAD/OPTIONS/TRACE, so GET-only and POST-only (webhook) routes pass.
+
+Judged not worth it (2026-12-29, no hits in webapp-odoo or too noisy):
+`.search().filtered()`, hand-built `'|'`/`'&'` domains, builtin `open()`,
+`.sudo().write(post)` in controllers, `==` on tokens, Monetary without currency
+(the ORM already raises). XML rules (t-raw, t-esc, csrf_token in forms, ir.access
+grants) are worth it but need an XML pass: separate project.
 
 ## 5. Feature gaps (nice-to-have, after rules)
 
